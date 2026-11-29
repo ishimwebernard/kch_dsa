@@ -31,11 +31,12 @@ int hash_function(int key, int m) {
 // ---------------- Q4.3b: linear probing insertion ----------------
 // h(k, i) = (h(k) + i) mod m. Returns false when the table is full (or key invalid).
 bool insert_patient_record(int hashTable[], int m, int key) {
-    if (m <= 0 || key < 0) return false;
-    int initialSlot = hash_function(key, m);
+    if (m <= 0 || key < 0)
+     return false;
+    int initialSlot = hash_function(key, m); //Example of 438 mod 9 is 6
     for (int i = 0; i < m; ++i) {
         int slot = (initialSlot + i) % m;
-        if (hashTable[slot] == EMPTY_SLOT) {
+        if (hashTable[slot] == EMPTY_SLOT) {//Empty_slot is a constexpr equal to -1
             hashTable[slot] = key;
             return true;
         }

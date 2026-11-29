@@ -1,93 +1,77 @@
 #include "../include/module1_staff.h"
 #include <iostream>
 
-// Binary search implementation in O(log N) time complexity
+// Helper: LINEAR search, since the array is NOT kept sorted
+// (insertion is at the next available index, so binary search is invalid).
+// Returns index or -1. O(n)
 int findDoctorIndex(const Doctor doctorRoster[], int doctorCount, int doctorID) {
-    int left = 0;
-    int right = doctorCount - 1;
-
-    while (left <= right) {
-        int mid = left + (right - left) / 2;
-        if (doctorRoster[mid].doctorID == doctorID) {
-            return mid;
-        }
-        if (doctorRoster[mid].doctorID < doctorID) {
-            left = mid + 1;
-        } else {
-            right = mid - 1;
-        }
+    for (int i = 0; i < doctorCount; ++i) {
+        if (doctorRoster[i].doctorID == doctorID) return i;
     }
     return -1;
 }
 
-// Insert Doctor into array maintaining sorted order by doctorID (enables binary search)
-bool addDoctor(Doctor doctorRoster[], int &doctorCount, int doctorID, const std::string &name, const std::string &specialization) {
+bool addDoctor(Doctor doctorRoster[], int& doctorCount, int doctorID,
+               const std::string& name, const std::string& specialization) {
     if (doctorCount >= MAX_DOCTORS) {
-        std::cerr << "Doctor roster already full (MAX_DOCTORS = " << MAX_DOCTORS << ").\n";
+        std::cerr << "Error: doctor roster is full (MAX_DOCTORS = "
+                  << MAX_DOCTORS << ").\n";
         return false;
     }
 
-    // Find insertion index to maintain sorted array property
-    int pos = 0;
-    while (pos < doctorCount && doctorRoster[pos].doctorID < doctorID) {
-        ++pos;
-    }
-
-    // Check for duplicate ID
-    if (pos < doctorCount && doctorRoster[pos].doctorID == doctorID) {
-        std::cerr << "Doctor ID " << doctorID << " already exists.\n";
+    // Reject duplicate doctor IDs (deletion by ID would be ambiguous otherwise)
+    if (findDoctorIndex(doctorRoster, doctorCount, doctorID) != -1) {
+        std::cerr << "Error: doctor ID " << doctorID << " already exists.\n";
         return false;
     }
 
-    // Shift elements right to create space for sorted insertion
-    for (int i = doctorCount; i > pos; --i) {
-        doctorRoster[i] = doctorRoster[i - 1];
-    }
-
-    Doctor &d = doctorRoster[pos];
-    d.doctorID = doctorID;
-    d.name = name;
+    Doctor& d = doctorRoster[doctorCount];   // next free slot
+    d.doctorID       = doctorID;
+    d.name           = name;
     d.specialization = specialization;
-    d.nurseHead = nullptr;
-    d.nurseCount = 0;
+    d.nurseHead      = nullptr;
+    d.nurseCount     = 0;
     ++doctorCount;
-
     return true;
 }
 
 // Free all nurse linked list nodes and reset head pointer
-void freeNurseList(Nurse* &head) {
-    Nurse* current = head;
-    while (current != nullptr) {
-        Nurse* next = current->next;
-        delete current;
-        current = next;
+void freeNurseList(Nurse*& head) {
+    while (head != nullptr) {
+        Nurse* tmp = head;
+        head = head->next;
+        delete tmp;
     }
-    head = nullptr;
 }
 
-// Delete doctor by ID using findDoctorIndex and shifting elements
-bool removeDoctor(Doctor doctorRoster[], int &doctorCount, int doctorID) {
-    int index = findDoctorIndex(doctorRoster, doctorCount, doctorID);
 
-    if (index == -1) {
-        std::cerr << "Doctor ID " << doctorID << " not found.\n";
+// 3. Deletion: search by ID, free nurses, shift left, decrement count. O(n)
+bool removeDoctor(Doctor doctorRoster[], int& doctorCount, int doctorID) {
+    int idx = findDoctorIndex(doctorRoster, doctorCount, doctorID);
+    if (idx == -1) {
+        std::cerr << "Error: doctor ID " << doctorID << " not found.\n";
         return false;
     }
 
-    // Free associated linked list memory
-    freeNurseList(doctorRoster[index].nurseHead);
-    doctorRoster[index].nurseCount = 0;
+    // Free all dynamically allocated nurse nodes of this doctor
+    freeNurseList(doctorRoster[idx].nurseHead);
+    doctorRoster[idx].nurseCount = 0;
 
-    // Shift remaining elements left
-    for (int i = index; i < doctorCount - 1; ++i) {
+    // Shift remaining elements left to keep the array contiguous
+    for (int i = idx; i < doctorCount - 1; ++i) {
         doctorRoster[i] = doctorRoster[i + 1];
     }
 
-    --doctorCount;
-    doctorRoster[doctorCount].nurseHead = nullptr;
-    doctorRoster[doctorCount].nurseCount = 0;
+    // Clear the now-vacated last slot so no stale pointer is left behind
+    // (otherwise it would alias the nurse list of the doctor shifted left)
+    Doctor& last = doctorRoster[doctorCount - 1];
+    last.doctorID = 0;
+    last.name.clear();
+    last.specialization.clear();
+    last.nurseHead  = nullptr;
+    last.nurseCount = 0;
 
+    --doctorCount;
     return true;
 }
 
@@ -175,4 +159,13 @@ void printNurseList(const Doctor &doc) {
                   << " | Shift: " << current->shift << "\n";
         current = current->next;
     }
+}
+
+// Free every doctor's nurse list and reset the roster (call before program exit)
+void clearRoster(Doctor doctorRoster[], int &doctorCount) {
+    for (int i = 0; i < doctorCount; ++i) {
+        freeNurseList(doctorRoster[i].nurseHead);
+        doctorRoster[i].nurseCount = 0;
+    }
+    doctorCount = 0;
 }

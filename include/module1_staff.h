@@ -30,6 +30,7 @@ int findDoctorIndex(const Doctor doctorRoster[], int doctorCount, int doctorID);
 bool addNurse(Doctor &doc, int nurseID, const std::string &name, const std::string &shift);
 bool removeNurse(Doctor &doc, int nurseID);
 void freeNurseList(Nurse* &head);
+void clearRoster(Doctor doctorRoster[], int &doctorCount);
 
 // Utility / Display
 void printDoctorRoster(const Doctor doctorRoster[], int doctorCount);

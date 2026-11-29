@@ -239,12 +239,107 @@ static void showQueue(const PriorityQueue *pq) {
     std::cout << "+-------------------------------------------------------------+\n";
 }
 
+// ===================================================================
+//  Linear probing helpers
+// ===================================================================
+static int countProbeKeys(const int table[]) {
+    int n = 0;
+    for (int i = 0; i < TABLE_SIZE; ++i) {
+        if (table[i] != EMPTY_SLOT) ++n;
+    }
+    return n;
+}
+
+// Accepts either a valid citizen ID (converted with generate_key) or a plain
+// non-negative integer key (handy for the spec example keys 15, 28, 19, ...).
+static bool readProbeKey(int &key) {
+    std::string s;
+    while (true) {
+        if (!readText("Citizen ID (8 digits + letter) or integer key:", s)) {
+            return false;
+        }
+        if (is_valid_citizen_id(s)) {
+            key = generate_key(s);
+            std::cout << "generate_key(\"" << s << "\") = " << key << "\n";
+            return true;
+        }
+        long long v = 0;
+        if (parseInt(s, v) && v >= 0 && v <= ID_MAX) {
+            key = static_cast<int>(v);
+            return true;
+        }
+        std::cout << "Error: enter a valid citizen ID (e.g. 11998801A) or a non-negative whole number.\n";
+    }
+}
+
+// Prints every probe made while inserting `key` (same walk as insert_patient_record).
+static void traceInsert(const int table[], int key) {
+    int h = hash_function(key, TABLE_SIZE);
+    std::cout << "\nk = " << key << ", h(k) = " << key << " mod " << TABLE_SIZE << " = " << h << "\n";
+    for (int i = 0; i < TABLE_SIZE; ++i) {
+        int slot = (h + i) % TABLE_SIZE;
+        std::cout << "  probe i=" << i << ": slot (" << h << " + " << i << ") mod " << TABLE_SIZE
+                  << " = " << slot;
+        if (table[slot] == EMPTY_SLOT) {
+            std::cout << " -> empty, key placed here";
+            if (i == 0) std::cout << " (direct placement)";
+            else std::cout << " (after " << i << " collision(s))";
+            std::cout << "\n";
+            return;
+        }
+        std::cout << " -> occupied by key " << table[slot] << ", collision\n";
+    }
+    std::cout << "  every slot is occupied\n";
+}
+
+// Prints every probe made while searching for `key` (same walk as search_patient_key).
+static void traceSearch(const int table[], int key) {
+    int h = hash_function(key, TABLE_SIZE);
+    std::cout << "\nk = " << key << ", h(k) = " << key << " mod " << TABLE_SIZE << " = " << h << "\n";
+    for (int i = 0; i < TABLE_SIZE; ++i) {
+        int slot = (h + i) % TABLE_SIZE;
+        std::cout << "  probe i=" << i << ": slot " << slot;
+        if (table[slot] == key) {
+            std::cout << " -> FOUND after " << (i + 1) << " probe(s)\n";
+            return;
+        }
+        if (table[slot] == EMPTY_SLOT) {
+            std::cout << " -> empty, key is not in the table\n";
+            return;
+        }
+        std::cout << " -> holds key " << table[slot] << ", keep probing\n";
+    }
+    std::cout << "  table fully probed, key is not in the table\n";
+}
+
+static void showProbeTable(const int table[]) {
+    std::cout << "+------+----------+-----------+--------------------------+\n";
+    std::cout << "| " << fit("Slot", 4) << " | " << fit("Key", 8) << " | " << fit("Home h(k)", 9)
+              << " | " << fit("Note", 24) << " |\n";
+    std::cout << "+======+==========+===========+==========================+\n";
+    for (int i = 0; i < TABLE_SIZE; ++i) {
+        if (table[i] == EMPTY_SLOT) {
+            std::cout << "| " << fit(std::to_string(i), 4) << " | " << fit("-1", 8) << " | "
+                      << fit("-", 9) << " | " << fit("(empty)", 24) << " |\n";
+        } else {
+            int home = hash_function(table[i], TABLE_SIZE);
+            int shift = (i - home + TABLE_SIZE) % TABLE_SIZE;
+            std::string note = (shift == 0) ? "home slot"
+                                            : "displaced by " + std::to_string(shift) + " probe(s)";
+            std::cout << "| " << fit(std::to_string(i), 4) << " | " << fit(std::to_string(table[i]), 8)
+                      << " | " << fit(std::to_string(home), 9) << " | " << fit(note, 24) << " |\n";
+        }
+    }
+    std::cout << "+------+----------+-----------+--------------------------+\n";
+    std::cout << "Keys stored: " << countProbeKeys(table) << " of " << TABLE_SIZE << "\n";
+}
+
 void displayMenu(int doctorCount, const PriorityQueue *pq) {
     std::string statusStr = "Doctors: " + std::to_string(doctorCount) + "/" + std::to_string(MAX_DOCTORS) +
                             " | Patients waiting: " + std::to_string(pq->patientCount) + "/" + std::to_string(MAX_PATIENTS);
 
     std::cout << "\n+==========================================================+\n";
-    std::cout << "| Kigali Central Hospital - PMTS (Integrated System)      |\n";
+    std::cout << "| Kigali Central Hospital - PMTS (Integrated System)       |\n";
     std::cout << ": " << fit(statusStr, 56) << " :\n";
     std::cout << "+==========================================================+\n";
     std::cout << ": -- Staff Management --                                   :\n";
@@ -270,8 +365,9 @@ void displayMenu(int doctorCount, const PriorityQueue *pq) {
     std::cout << "| 14. Look Up Patient Record                               |\n";
     std::cout << "| 15. Delete Patient Record                                |\n";
     std::cout << "| 16. Display Hash Table                                   |\n";
+    std::cout << "|" << fit(" 17. Linear Probing Table (Insert/Search/Show)", 58) << "|\n";
     std::cout << "+----------------------------------------------------------+\n";
-    std::cout << "| 17. Exit System                                          |\n";
+    std::cout << "|" << fit(" 18. Exit System", 58) << "|\n";
     std::cout << "+==========================================================+\n\n";
 }
 
@@ -280,7 +376,7 @@ void displayMenu(int doctorCount, const PriorityQueue *pq) {
 // ===================================================================
 int main() {
     std::cout << "+==========================================================+\n";
-    std::cout << "| Kigali Central Hospital - PMTS (Integrated Driver)         |\n";
+    std::cout << "| Kigali Central Hospital - PMTS (Integrated Driver)       |\n";
     std::cout << "+==========================================================+\n\n";
 
     // --- Module 1: Staff Management Demo ---
@@ -308,10 +404,7 @@ int main() {
 
     printDoctorRoster(demoRoster, demoDoctorCount);
 
-    for (int i = 0; i < demoDoctorCount; ++i) {
-        freeNurseList(demoRoster[i].nurseHead);
-    }
-    demoDoctorCount = 0;
+    clearRoster(demoRoster, demoDoctorCount);
 
     // --- Module 2: Emergency Room Triage Engine Demo ---
     std::cout << "\n+----------------------------------------------------------+\n";
@@ -338,6 +431,7 @@ int main() {
               << ", Acuity: " << urgent.acuityScore << "\n\n";
 
     print_priority_queue(&demoPQ);
+
     // --- Module 3: Appointment BST Demo ---
     std::cout << "\n+----------------------------------------------------------+\n";
     std::cout << ": 3. OUTPATIENT APPOINTMENT BST DEMO                       :\n";
@@ -378,12 +472,14 @@ int main() {
     triageQueue.patientCount = 0;
     AppointmentNode* appointmentRoot = nullptr;
     RecordTable recordTable;
+    int probeTable[TABLE_SIZE];
+    init_key_table(probeTable, TABLE_SIZE);
 
     int choice = -1;
-    while (choice != 17 && !g_eof) {
+    while (choice != 18 && !g_eof) {
         displayMenu(doctorCount, &triageQueue);
 
-        if (!readInt("Enter choice (1-17):", choice, 1, 17)) {
+        if (!readInt("Enter choice (1-18):", choice, 1, 18)) {
             if (g_cancel) {  // /c on the main menu simply redraws it
                 g_cancel = false;
                 choice = -1;
@@ -624,7 +720,46 @@ int main() {
                 record_table_print(recordTable);
                 break;
 
-            case 17:
+            case 17: {
+                screenTitle("LINEAR PROBING HASH TABLE (m = 9)", true);
+                int sub = -1;
+                while (sub != 0 && !g_eof) {
+                    std::cout << "  1. Insert key / citizen ID\n"
+                              << "  2. Search key / citizen ID\n"
+                              << "  3. Display table\n"
+                              << "  4. Clear table\n"
+                              << "  0. Back to main menu\n\n";
+                    if (!readInt("Linear probing option (0-4):", sub, 0, 4)) break;
+
+                    if (sub == 1) {
+                        int key;
+                        if (!readProbeKey(key)) break;
+                        if (search_patient_key(probeTable, TABLE_SIZE, key) != -1) {
+                            std::cout << "Error: key " << key << " is already stored.\n";
+                        } else if (countProbeKeys(probeTable) >= TABLE_SIZE) {
+                            std::cout << "Error: the table is full (" << TABLE_SIZE << " of " << TABLE_SIZE << " slots).\n";
+                        } else {
+                            traceInsert(probeTable, key);
+                            insert_patient_record(probeTable, TABLE_SIZE, key);
+                            std::cout << "\n";
+                            showProbeTable(probeTable);
+                        }
+                    } else if (sub == 2) {
+                        int key;
+                        if (!readProbeKey(key)) break;
+                        traceSearch(probeTable, key);
+                    } else if (sub == 3) {
+                        showProbeTable(probeTable);
+                    } else if (sub == 4) {
+                        init_key_table(probeTable, TABLE_SIZE);
+                        std::cout << "Table cleared.\n";
+                    }
+                    if (sub != 0) std::cout << "\n";
+                }
+                break;
+            }
+
+            case 18:
                 std::cout << "Cleaning dynamic memory and exiting...\n";
                 break;
         }
@@ -634,16 +769,13 @@ int main() {
             std::cout << "Action cancelled. Nothing was changed.\n";
         }
 
-        if (choice != 17 && !g_eof) {
+        if (choice != 17 && choice != 18 && !g_eof) {
             pauseForMenu();
         }
     }
 
-    // Always release nurse lists, whether the user chose 13 or the input ended.
-    for (int i = 0; i < doctorCount; ++i) {
-        freeNurseList(doctorRoster[i].nurseHead);
-    }
-    doctorCount = 0;
+    // Always release all dynamic memory, whether the user chose Exit or the input ended.
+    clearRoster(doctorRoster, doctorCount);
     free_appointments(appointmentRoot);
     appointmentRoot = nullptr;
     record_table_free(recordTable);

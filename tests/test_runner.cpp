@@ -174,11 +174,121 @@ static void test_module4() {
     check(rt.recordCount == 0, "M4 table freed");
 }
 
+// ---------------- Module 4: linear probing----------------
+static bool all_slots_empty(const int t[], int m) {
+    for (int i = 0; i < m; ++i)
+        if (t[i] != EMPTY_SLOT) return false;
+    return true;
+}
+
+static void test_probing() {
+    // --- 1. Initialisation ---
+    int t[TABLE_SIZE];
+    init_key_table(t, TABLE_SIZE);
+    check(all_slots_empty(t, TABLE_SIZE) && search_patient_key(t, TABLE_SIZE, 15) == -1,
+          "PROBE init: every slot is -1, search on empty table misses");
+
+    // --- 2. Step-by-step trace of the spec keys [15, 28, 19, 20, 33, 12, 10], m = 9 ---
+    check(insert_patient_record(t, TABLE_SIZE, 15) && t[6] == 15,
+          "PROBE 15 -> slot 6 (direct, h=6)");
+    check(insert_patient_record(t, TABLE_SIZE, 28) && t[1] == 28,
+          "PROBE 28 -> slot 1 (direct, h=1)");
+    check(insert_patient_record(t, TABLE_SIZE, 19) && t[2] == 19,
+          "PROBE 19 -> slot 2 (h=1 taken, 1 probe)");
+    check(insert_patient_record(t, TABLE_SIZE, 20) && t[3] == 20,
+          "PROBE 20 -> slot 3 (h=2 taken by displaced 19)");
+    check(insert_patient_record(t, TABLE_SIZE, 33) && t[7] == 33,
+          "PROBE 33 -> slot 7 (h=6 taken by 15)");
+    check(insert_patient_record(t, TABLE_SIZE, 12) && t[4] == 12,
+          "PROBE 12 -> slot 4 (h=3 taken by displaced 20)");
+    check(insert_patient_record(t, TABLE_SIZE, 10) && t[5] == 10,
+          "PROBE 10 -> slot 5 (h=1, probes 1,2,3,4 all taken)");
+    int expectFinal[TABLE_SIZE] = {-1, 28, 19, 20, 12, 10, 15, 33, -1};
+    bool sameFinal = true;
+    for (int i = 0; i < TABLE_SIZE; ++i)
+        if (t[i] != expectFinal[i]) sameFinal = false;
+    check(sameFinal, "PROBE final layout [-1,28,19,20,12,10,15,33,-1]");
+
+    // --- 3. Search: every key is found at the slot it was placed in ---
+    int keys[]  = {15, 28, 19, 20, 33, 12, 10};
+    int slots[] = { 6,  1,  2,  3,  7,  4,  5};
+    bool allFound = true;
+    for (int i = 0; i < 7; ++i)
+        if (search_patient_key(t, TABLE_SIZE, keys[i]) != slots[i]) allFound = false;
+    check(allFound, "PROBE search finds each displaced key at its probed slot");
+    check(search_patient_key(t, TABLE_SIZE, 99) == -1,
+          "PROBE search miss: home slot 0 empty ends the probe");
+    check(search_patient_key(t, TABLE_SIZE, 46) == -1,
+          "PROBE search miss after a long chain (h=1, slots 1-7 occupied, slot 8 empty)");
+
+    // --- 4. Wrap-around from the last slot back to slot 0 ---
+    int w[TABLE_SIZE];
+    init_key_table(w, TABLE_SIZE);
+    check(insert_patient_record(w, TABLE_SIZE, 8) && w[8] == 8,
+          "PROBE 8 -> slot 8 (last slot)");
+    check(insert_patient_record(w, TABLE_SIZE, 17) && w[0] == 17,
+          "PROBE 17 (h=8) wraps around to slot 0");
+    check(insert_patient_record(w, TABLE_SIZE, 26) && w[1] == 26,
+          "PROBE 26 (h=8) wraps past slot 0 to slot 1");
+    check(search_patient_key(w, TABLE_SIZE, 26) == 1 &&
+          search_patient_key(w, TABLE_SIZE, 17) == 0,
+          "PROBE search follows the wrap-around chain");
+
+    // --- 5. Full table: insert fails cleanly, search terminates ---
+    int f[TABLE_SIZE];
+    init_key_table(f, TABLE_SIZE);
+    bool filled = true;
+    for (int i = 0; i < TABLE_SIZE; ++i)
+        filled = insert_patient_record(f, TABLE_SIZE, i) && filled;
+    bool intact = true;
+    for (int i = 0; i < TABLE_SIZE; ++i)
+        if (f[i] != i) intact = false;
+    check(filled && intact, "PROBE fill all 9 slots with keys 0..8");
+    check(!insert_patient_record(f, TABLE_SIZE, 18), "PROBE insert into full table returns false");
+    intact = true;
+    for (int i = 0; i < TABLE_SIZE; ++i)
+        if (f[i] != i) intact = false;
+    check(intact, "PROBE failed insert leaves the full table unchanged");
+    check(search_patient_key(f, TABLE_SIZE, 5) == 5 && search_patient_key(f, TABLE_SIZE, 99) == -1,
+          "PROBE search on full table: hit works, miss terminates after m probes");
+
+    // --- 6. Invalid input ---
+    int e[TABLE_SIZE];
+    init_key_table(e, TABLE_SIZE);
+    check(!insert_patient_record(e, TABLE_SIZE, -5) && all_slots_empty(e, TABLE_SIZE),
+          "PROBE negative key rejected, table untouched");
+    check(search_patient_key(e, TABLE_SIZE, -5) == -1, "PROBE search with negative key returns -1");
+    check(!insert_patient_record(e, 0, 5) && search_patient_key(e, 0, 5) == -1 &&
+          hash_function(5, 0) == -1, "PROBE table size 0 rejected");
+    check(hash_function(0, 9) == 0 && hash_function(8, 9) == 8 && hash_function(9, 9) == 0 &&
+          hash_function(18, 9) == 0, "PROBE modulo hash boundaries (0, 8, 9, 18 with m=9)");
+
+    // --- 7. Real citizen IDs through the full pipeline (generate_key -> hash -> probe) ---
+    int c[TABLE_SIZE];
+    init_key_table(c, TABLE_SIZE);
+    int k1 = generate_key("11998801A");
+    int k2 = generate_key("11998802B");
+    int k3 = generate_key("11998803C");
+    check(k1 == 486 && k2 == 488 && k3 == 490, "PROBE ASCII keys 486, 488, 490");
+    check(insert_patient_record(c, TABLE_SIZE, k1) && insert_patient_record(c, TABLE_SIZE, k2) &&
+          insert_patient_record(c, TABLE_SIZE, k3) &&
+          c[0] == 486 && c[2] == 488 && c[4] == 490,
+          "PROBE citizen IDs land in slots 0, 2, 4 (h = 0, 2, 4)");
+    check(insert_patient_record(c, TABLE_SIZE, 495) && c[1] == 495,
+          "PROBE 495 (h=0, same home as 486) is displaced to slot 1");
+    check(insert_patient_record(c, TABLE_SIZE, generate_key("11998810A")) && c[3] == 486,
+          "PROBE ID with the same ASCII sum (486) probes 0,1,2 and lands in slot 3");
+    check(search_patient_key(c, TABLE_SIZE, 486) == 0,
+          "PROBE search for a repeated key returns the first slot holding it");
+}
+
+
 int main() {
     test_module1();
     test_module2();
     test_module3();
     test_module4();
+    test_probing();
     std::cout << "Summary: " << passed << "/" << total << " tests passed\n";
     return passed == total ? 0 : 1;
 }
